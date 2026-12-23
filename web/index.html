@@ -1,0 +1,606 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Flow: traffic signal simulation</title>
+<link rel="icon" href="data:,">
+<style>
+  :root {
+    --page: #eceff1; --panel: #fff; --ink: #1b2126; --muted: #56616a;
+    --line: #cfd6db; --sign: #0f4f94; --bad: #a92318;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background: var(--page); color: var(--ink);
+    font: 16px/1.5 "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  }
+  main { max-width: 1180px; margin: 0 auto; padding: 24px 20px 56px; }
+  h1 { font-size: 26px; line-height: 1.2; margin: 0; }
+  h2 { font-size: 18px; margin: 0; }
+  p { margin: 0; }
+  header p { color: var(--muted); max-width: 68ch; margin: 6px 0 20px; }
+  .roads { background: var(--panel); border: 1px solid var(--line); border-radius: 6px; }
+  .mode-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 24px; padding: 14px 16px 10px; }
+  .mode-head h2 { flex: 1 1 180px; }
+  .stat { color: var(--muted); font-size: 14px; font-variant-numeric: tabular-nums; }
+  .stat b { color: var(--ink); font-size: 18px; }
+  .strip { overflow-x: auto; background: #30373c; }
+  canvas { display: block; width: 100%; height: 280px; }
+  .player { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 16px; padding: 12px 16px; }
+  .player input[type=range] { flex: 1 1 200px; min-width: 0; accent-color: var(--sign); height: 32px; }
+  .clock { font-variant-numeric: tabular-nums; min-width: 6.5em; text-align: right; }
+  .legend { color: var(--muted); font-size: 14px; margin: 10px 0 32px; }
+  button, select, input { font: inherit; color: inherit; }
+  button, select {
+    min-height: 40px; padding: 6px 14px; border: 1px solid #93a0a9; border-radius: 4px;
+    background: #fff; cursor: pointer;
+  }
+  button:hover, select:hover { border-color: var(--ink); }
+  button.primary { background: var(--sign); border-color: var(--sign); color: #fff; font-weight: 600; }
+  button.primary:hover { background: #0a3b70; }
+  button:disabled { opacity: .5; cursor: default; }
+  #play { min-width: 84px; }
+  :focus-visible { outline: 3px solid #e2a100; outline-offset: 2px; }
+  section { margin-top: 32px; }
+  .scroll { overflow-x: auto; background: var(--panel); border: 1px solid var(--line); border-radius: 6px; margin-top: 12px; }
+  table { border-collapse: collapse; width: 100%; font-variant-numeric: tabular-nums; }
+  th, td { padding: 8px 12px; text-align: right; border-top: 1px solid var(--line); white-space: nowrap; }
+  thead tr:first-child th { border-top: 0; }
+  th { font-size: 14px; font-weight: 600; }
+  .left, tbody th { text-align: left; }
+  .check { text-align: center; }
+  tbody th { font-size: 16px; vertical-align: top; }
+  tbody th small { display: block; font-size: 14px; font-weight: 400; color: var(--muted); }
+  tr:not(.first) > td { border-top-color: #e6eaed; }
+  tr.first > * { border-top-color: #93a0a9; }
+  tbody th label { display: block; font-size: 14px; font-weight: 400; margin-top: 6px; }
+  tbody th input { width: 90px; margin-left: 6px; text-align: right; font-size: 16px; }
+  td input[type=number] { width: 100px; text-align: right; }
+  input[type=number] { min-height: 38px; padding: 4px 8px; border: 1px solid #93a0a9; border-radius: 4px; background: #fff; }
+  input[type=checkbox] { width: 20px; height: 20px; accent-color: var(--sign); }
+  .settings { display: flex; flex-wrap: wrap; align-items: end; gap: 14px 18px; margin-top: 14px; }
+  .settings label { display: grid; font-size: 14px; }
+  .settings input { width: 120px; font-size: 16px; }
+  .spacer { flex: 1; }
+  .error { color: var(--bad); font-weight: 600; margin-top: 12px; }
+  .error:empty { display: none; }
+  .alerts { margin: 14px 0 0; padding-left: 20px; }
+  .alerts:empty { display: none; }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>Flow: traffic signal simulation</h1>
+    <p>Every junction has four signals, one for each side. The same traffic runs twice: once with fixed timers, once with signals that adapt to the traffic they count.</p>
+  </header>
+
+  <div class="roads">
+    <div class="mode-head">
+      <h2>Fixed timers</h2>
+      <span class="stat">Rating <b id="fixed-rating">–</b> / 10</span>
+      <span class="stat">Average delay <b id="fixed-delay">–</b></span>
+    </div>
+    <div class="strip"><canvas id="fixed-canvas" role="img" aria-label="Animation of traffic with fixed timers"></canvas></div>
+    <div class="mode-head">
+      <h2>Adaptive signals</h2>
+      <span class="stat">Rating <b id="adaptive-rating">–</b> / 10</span>
+      <span class="stat">Average delay <b id="adaptive-delay">–</b></span>
+    </div>
+    <div class="strip"><canvas id="adaptive-canvas" role="img" aria-label="Animation of traffic with adaptive signals"></canvas></div>
+    <div class="player">
+      <button type="button" id="play" disabled>Play</button>
+      <input type="range" id="time" min="0" max="900" step="1" value="0" aria-label="Simulation time" disabled>
+      <span class="clock" id="clock">0:00</span>
+      <select id="speed" aria-label="Playback speed">
+        <option value="1">1× speed</option>
+        <option value="5">5× speed</option>
+        <option value="10" selected>10× speed</option>
+        <option value="30">30× speed</option>
+      </select>
+    </div>
+  </div>
+  <p class="legend">W, N, E and S are the signals for traffic coming from the west, north, east and south. Only one is green at a time. Vehicles drive on the left. Ratings and delays cover the whole run. The drawing is not to scale.</p>
+
+  <section>
+    <h2>Results by junction</h2>
+    <div class="scroll">
+      <table>
+        <thead>
+          <tr><th rowspan="2" scope="col" class="left">Junction</th><th rowspan="2" scope="col" class="left">Signal</th><th colspan="2" scope="colgroup">Green per cycle</th><th colspan="2" scope="colgroup">Average delay</th><th colspan="2" scope="colgroup">Longest queue</th></tr>
+          <tr><th scope="col">Fixed</th><th scope="col">Adaptive</th><th scope="col">Fixed</th><th scope="col">Adaptive</th><th scope="col">Fixed</th><th scope="col">Adaptive</th></tr>
+        </thead>
+        <tbody id="results"></tbody>
+      </table>
+    </div>
+    <ul class="alerts" id="alerts"></ul>
+  </section>
+
+  <section>
+    <h2>Set up the road</h2>
+    <form id="form" novalidate>
+      <div class="scroll">
+        <table id="junctions">
+          <thead>
+            <tr><th scope="col" class="left">Junction</th><th scope="col" class="left">Traffic from</th><th scope="col">Vehicles per hour</th><th scope="col" class="check">Accident</th><th scope="col" class="check">Emergency vehicle</th></tr>
+          </thead>
+        </table>
+      </div>
+      <div class="settings">
+        <button type="button" id="add">Add junction</button>
+        <button type="button" id="remove">Remove last junction</button>
+        <span class="spacer"></span>
+        <label>Run length (s)<input type="number" id="duration_s"></label>
+        <label>Signal cycle (s)<input type="number" id="cycle_s"></label>
+        <label>Random seed<input type="number" id="seed"></label>
+        <button type="submit" class="primary" id="run">Run simulation</button>
+      </div>
+      <p class="error" id="error" role="alert"></p>
+    </form>
+  </section>
+</main>
+
+<script>
+const $ = id => document.getElementById(id);
+const MODES = ["fixed", "adaptive"];
+const ROADS = ["west", "north", "east", "south"];
+const FLAGS = ["accident", "emergency"];
+const MAX_JUNCTIONS = 4;
+
+let run = null;       // Latest results, with the junctions that produced them
+let time = 0;         // Seconds into the simulation
+let playing = false;
+let lastFrame = null;
+let frameRequest = 0;
+
+/* ---------- Scenario editor ---------- */
+
+function makeInput(type, key, value, label) {
+  const input = document.createElement("input");
+  input.type = type;
+  input.dataset.key = key;
+  input.setAttribute("aria-label", label);
+  if (type === "checkbox") {
+    input.checked = Boolean(value);
+  } else {
+    input.step = "any";
+    input.min = 0;
+    input.value = value;
+  }
+  return input;
+}
+
+// Each junction is one table body with a row per road.
+function addJunction(junction) {
+  const body = $("junctions").createTBody();
+  const number = $("junctions").tBodies.length;
+  ROADS.forEach((road, i) => {
+    const row = body.insertRow();
+    row.dataset.road = road;
+    if (i === 0) {
+      row.className = "first";
+      const head = document.createElement("th");
+      head.scope = "rowgroup";
+      head.rowSpan = ROADS.length;
+      head.append(number);
+      for (const [key, text] of [["distance_m", "Distance (m)"], ["speed_kmh", "Speed (km/h)"]]) {
+        const label = document.createElement("label");
+        label.append(text, makeInput("number", key, junction[key], `Junction ${number} ${text}`));
+        head.append(label);
+      }
+      row.append(head);
+    }
+    const values = junction[road] ?? { volume: 0 };
+    const name = row.insertCell();
+    name.className = "left";
+    name.textContent = capitalise(road);
+    row.insertCell().append(
+      makeInput("number", "volume", values.volume, `Junction ${number}, vehicles per hour from the ${road}`));
+    for (const key of FLAGS) {
+      const cell = row.insertCell();
+      cell.className = "check";
+      cell.append(makeInput("checkbox", key, values[key], `Junction ${number}, ${key} on the ${road} road`));
+    }
+  });
+  updateButtons();
+}
+
+function updateButtons() {
+  const count = $("junctions").tBodies.length;
+  $("add").disabled = count >= MAX_JUNCTIONS;
+  $("remove").disabled = count <= 1;
+}
+
+function capitalise(text) {
+  return text[0].toUpperCase() + text.slice(1);
+}
+
+function readNumber(input) {
+  return input.value === "" ? null : Number(input.value);
+}
+
+function readScenario() {
+  return {
+    duration_s: readNumber($("duration_s")),
+    cycle_s: readNumber($("cycle_s")),
+    seed: readNumber($("seed")),
+    junctions: [...$("junctions").tBodies].map(body => {
+      const field = (parent, key) => parent.querySelector(`[data-key=${key}]`);
+      const junction = {
+        distance_m: readNumber(field(body, "distance_m")),
+        speed_kmh: readNumber(field(body, "speed_kmh")),
+      };
+      for (const row of body.rows) {
+        const road = { volume: readNumber(field(row, "volume")) };
+        for (const key of FLAGS) road[key] = field(row, key).checked;
+        junction[row.dataset.road] = road;
+      }
+      return junction;
+    }),
+  };
+}
+
+async function fetchJson(url, options) {
+  let response;
+  try {
+    response = await fetch(url, options);
+  } catch {
+    throw new Error("Cannot reach the simulation server. Check that server.py is still running.");
+  }
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok) throw new Error(data.error || `The server returned an error (${response.status}).`);
+  return data;
+}
+
+function friendlyError(message) {
+  const names = {
+    distance_m: "Distance", speed_kmh: "Speed", volume: "Vehicles per hour", duration_s: "Run length", cycle_s: "Signal cycle", seed: "Random seed",
+  };
+  return message.replace(/\b(distance_m|speed_kmh|volume|duration_s|cycle_s|seed)\b/g, key => names[key]);
+}
+
+async function simulate() {
+  $("error").textContent = "";
+  $("run").disabled = true;
+  try {
+    const scenario = readScenario();
+    const data = await fetchJson("api/simulate", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(scenario),
+    });
+    for (const mode of MODES) markRoutes(data.modes[mode].junctions);
+    run = { ...data, setup: scenario.junctions };
+    showResults();
+    time = 0;
+    $("time").max = data.duration_s;
+    $("time").disabled = $("play").disabled = false;
+    setPlaying(!matchMedia("(prefers-reduced-motion: reduce)").matches);
+    draw();
+  } catch (error) {
+    $("error").textContent = friendlyError(error.message);
+  } finally {
+    $("run").disabled = false;
+  }
+}
+
+/* ---------- Results ---------- */
+
+function showResults() {
+  for (const mode of MODES) {
+    $(`${mode}-rating`).textContent = run.modes[mode].rating.toFixed(1);
+    $(`${mode}-delay`).textContent = `${run.modes[mode].average_delay_s.toFixed(1)} s`;
+  }
+  const columns = [
+    road => `${road.green_s.toFixed(0)} s`,
+    road => `${road.average_delay_s.toFixed(1)} s`,
+    road => road.max_queue,
+  ];
+  $("results").replaceChildren();
+  $("alerts").replaceChildren();
+  run.setup.forEach((_, i) => {
+    const junctions = MODES.map(mode => run.modes[mode].junctions[i]);
+    ROADS.forEach((road, j) => {
+      const row = $("results").insertRow();
+      if (j === 0) {
+        row.className = "first";
+        const head = document.createElement("th");
+        head.scope = "rowgroup";
+        head.rowSpan = ROADS.length;
+        head.append(i + 1);
+        MODES.forEach((mode, m) => {
+          const line = document.createElement("small");
+          line.textContent = `${capitalise(mode)} score ${junctions[m].score.toFixed(1)}`;
+          head.append(line);
+        });
+        row.append(head);
+      }
+      const name = row.insertCell();
+      name.className = "left";
+      name.textContent = capitalise(road);
+      for (const column of columns) {
+        for (const junction of junctions) row.insertCell().textContent = column(junction.roads[road]);
+      }
+    });
+    MODES.forEach((mode, m) => {
+      for (const alert of junctions[m].alerts) {
+        const item = document.createElement("li");
+        item.textContent = `Junction ${i + 1}, ${mode}: ${alert}`;
+        $("alerts").append(item);
+      }
+    });
+  });
+}
+
+/* ---------- Animation ---------- */
+
+const HEIGHT = 280, LANE = 18, SPACING = 11, CAR = 8;
+const BOX = 2 * LANE + 8;    // Stop line to stop line across a junction
+const EXIT_SPEED = 22;       // Pixels per second when leaving a junction
+const FONT = "13px 'Segoe UI', Roboto, Arial, sans-serif";
+const LIGHTS = { green: "#3ddc84", amber: "#ffc533", red: "#ff5a4f" };
+const ENTER = 0, ARRIVE = 1, DEPART = 2, EMERGENCY = 3;
+
+// For each road: the direction of travel, and the side of the road (the driver's left)
+// where its lane, light and labels go.
+const DIRECTIONS = {
+  west: { move: [1, 0], side: [0, -1], next: 1 },
+  north: { move: [0, 1], side: [1, 0], next: 0 },
+  east: { move: [-1, 0], side: [0, 1], next: -1 },
+  south: { move: [0, -1], side: [-1, 0], next: 0 },
+};
+
+// Work out which vehicles came from the previous junction and which drive on to the next.
+function markRoutes(junctions) {
+  junctions.forEach((junction, i) => {
+    for (const road of ROADS) {
+      const { next } = DIRECTIONS[road];
+      const neighbour = step => (next && junctions[i + step]?.roads[road].vehicles) || [];
+      const before = new Set(neighbour(-next).map(v => v[DEPART]));
+      const after = new Set(neighbour(next).map(v => v[ENTER]));
+      const traffic = junction.roads[road];
+      traffic.cameThrough = traffic.vehicles.map(v => before.has(v[ENTER]));
+      traffic.drivesOn = traffic.vehicles.map(v => after.has(v[DEPART]));
+    }
+  });
+}
+
+function draw() {
+  if (!run) return;
+  for (const mode of MODES) drawRoad($(`${mode}-canvas`), run.modes[mode].junctions);
+  $("time").value = time;
+  const clock = s => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
+  $("clock").textContent = `${clock(time)} / ${clock(run.duration_s)}`;
+}
+
+function drawRoad(canvas, junctions) {
+  canvas.style.minWidth = `${230 * (junctions.length + 1)}px`;
+  const width = canvas.clientWidth;
+  const ratio = window.devicePixelRatio || 1;
+  if (canvas.width !== Math.round(width * ratio)) {
+    canvas.width = Math.round(width * ratio);
+    canvas.height = Math.round(HEIGHT * ratio);
+  }
+  const ctx = canvas.getContext("2d");
+  ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
+  ctx.fillStyle = "#30373c";
+  ctx.fillRect(0, 0, width, HEIGHT);
+
+  const link = width / (junctions.length + 1);
+  const cy = HEIGHT / 2;
+  const centres = junctions.map((_, i) => (i + 1) * link);
+  drawSurface(ctx, width, centres, cy);
+
+  const second = Math.min(Math.floor(time), run.duration_s - 1);
+  junctions.forEach((junction, i) => {
+    const cx = centres[i];
+    for (const road of ROADS) {
+      const { move, next } = DIRECTIONS[road];
+      const hasPrevious = next !== 0 && junctions[i - next] !== undefined;
+      const hasNext = next !== 0 && junctions[i + next] !== undefined;
+      const edge = (move[0] ? (next > 0 ? cx : width - cx) : cy) - BOX / 2;
+      drawApproach(ctx, road, junction.roads[road], cx, cy, {
+        length: hasPrevious ? link : edge,
+        room: hasPrevious ? link - BOX - 16 : edge,
+        hasNext,
+      });
+    }
+  });
+
+  junctions.forEach((junction, i) => {
+    for (const road of ROADS) {
+      drawLight(ctx, road, junction.phases[second], centres[i], cy);
+      if (run.setup[i][road].accident) drawAccident(ctx, road, centres[i], cy);
+    }
+    ctx.font = FONT;
+    ctx.fillStyle = "#fff";
+    ctx.textAlign = "right";
+    ctx.fillText(`Junction ${i + 1}`, centres[i] - LANE - 10, 20);
+    ctx.fillStyle = "#c9d1d6";
+    ctx.textAlign = "center";
+    ctx.fillText(`${run.setup[i].distance_m} m`, centres[i] - link / 2, HEIGHT - 32);
+  });
+}
+
+function drawSurface(ctx, width, centres, cy) {
+  ctx.fillStyle = "#14181b";
+  ctx.fillRect(0, cy - LANE, width, 2 * LANE);
+  for (const cx of centres) ctx.fillRect(cx - LANE, 0, 2 * LANE, HEIGHT);
+  ctx.strokeStyle = "#66727a";
+  ctx.lineWidth = 1;
+  ctx.setLineDash([6, 6]);
+  ctx.beginPath();
+  [0, ...centres].forEach((x, i) => {
+    ctx.moveTo(i ? x + BOX / 2 : 0, cy);
+    ctx.lineTo(i < centres.length ? centres[i] - BOX / 2 : width, cy);
+  });
+  for (const cx of centres) {
+    ctx.moveTo(cx, 0); ctx.lineTo(cx, cy - BOX / 2);
+    ctx.moveTo(cx, cy + BOX / 2); ctx.lineTo(cx, HEIGHT);
+  }
+  ctx.stroke();
+  ctx.setLineDash([]);
+}
+
+// A point `before` pixels short of the stop line and `aside` pixels left of the road's centre.
+function place(road, cx, cy, before, aside) {
+  const { move, side } = DIRECTIONS[road];
+  const back = BOX / 2 + before;
+  return [cx - move[0] * back + side[0] * aside, cy - move[1] * back + side[1] * aside];
+}
+
+function drawApproach(ctx, road, traffic, cx, cy, { length, room, hasNext }) {
+  const car = (before, vehicle, opacity) => {
+    const [x, y] = place(road, cx, cy, before, LANE / 2);
+    drawCar(ctx, road, x, y, vehicle, opacity);
+  };
+  let ahead = 0, hidden = 0;
+  traffic.vehicles.forEach((vehicle, i) => {
+    const elapsed = time - vehicle[ENTER];
+    if (elapsed < 0) return;
+
+    const left = vehicle[DEPART] === null ? -1 : time - vehicle[DEPART];
+    if (left >= 0) {
+      ahead += Math.max(0, 1 - left);
+      // Vehicles that drive on are drawn by the next junction. Others turn off or leave the map.
+      if (!hasNext && left < 40) car(-left * EXIT_SPEED, vehicle, 1);
+      else if (hasNext && !traffic.drivesOn[i] && left < 1.5) car(-left * EXIT_SPEED, vehicle, 1 - left / 1.5);
+      return;
+    }
+
+    const limit = 4 + ahead * SPACING;
+    ahead += 1;
+    const total = vehicle[ARRIVE] - vehicle[ENTER];
+    const through = traffic.cameThrough[i];
+    const crossing = through ? Math.min(total / 2, BOX / EXIT_SPEED) : 0;
+    if (elapsed < crossing) {
+      car(length - BOX * elapsed / crossing, vehicle, 1);
+      return;
+    }
+    if (limit > room) {
+      if (vehicle[ARRIVE] <= time) hidden += 1;
+      return;
+    }
+    const start = through ? length - BOX : room;
+    const progress = Math.min(1, (elapsed - crossing) / (total - crossing));
+    car(Math.max(start + (4 - start) * progress, limit), vehicle, through ? 1 : Math.min(1, elapsed / 2));
+  });
+  if (hidden) drawOverflow(ctx, road, hidden, cx, cy, room);
+}
+
+function drawLight(ctx, road, phase, cx, cy) {
+  const letter = road[0];
+  const colour = phase === letter.toUpperCase() ? LIGHTS.green : phase === letter ? LIGHTS.amber : LIGHTS.red;
+  const { move } = DIRECTIONS[road];
+  const [x, y] = place(road, cx, cy, 0, LANE / 2);
+  ctx.fillStyle = colour;
+  if (move[0]) ctx.fillRect(x - 2, y - LANE / 2, 4, LANE);
+  else ctx.fillRect(x - LANE / 2, y - 2, LANE, 4);
+
+  const [lightX, lightY] = place(road, cx, cy, 8, LANE + 12);
+  ctx.beginPath();
+  ctx.arc(lightX, lightY, 9, 0, 2 * Math.PI);
+  ctx.fill();
+  ctx.fillStyle = "#14181b";
+  ctx.font = "bold 12px 'Segoe UI', Roboto, Arial, sans-serif";
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  ctx.fillText(letter.toUpperCase(), lightX, lightY + 0.5);
+  ctx.textBaseline = "alphabetic";
+}
+
+function drawAccident(ctx, road, cx, cy) {
+  const [x, y] = place(road, cx, cy, -10, LANE / 2);
+  ctx.strokeStyle = LIGHTS.red;
+  ctx.lineWidth = 3;
+  ctx.beginPath();
+  ctx.moveTo(x - 6, y - 6); ctx.lineTo(x + 6, y + 6);
+  ctx.moveTo(x + 6, y - 6); ctx.lineTo(x - 6, y + 6);
+  ctx.stroke();
+  // Beside the light, on the side away from the junction.
+  const [lightX, lightY] = place(road, cx, cy, 8, LANE + 12);
+  const right = lightX > cx;
+  ctx.fillStyle = "#ff9a92";
+  ctx.font = FONT;
+  ctx.textAlign = right ? "left" : "right";
+  ctx.fillText("Accident", lightX + (right ? 14 : -14), lightY + 5);
+}
+
+function drawOverflow(ctx, road, count, cx, cy, room) {
+  const upright = !DIRECTIONS[road].move[0];
+  const [x, y] = upright ? place(road, cx, cy, room - 16, LANE + 8) : place(road, cx, cy, room - 10, LANE + 40);
+  ctx.fillStyle = "#ffc533";
+  ctx.font = FONT;
+  ctx.textAlign = road === "west" || road === "north" ? "left" : "right";
+  ctx.fillText(`+${count} waiting`, x, y + 5);
+}
+
+// x and y are the front of the car in its direction of travel.
+function drawCar(ctx, road, x, y, vehicle, opacity) {
+  const { move, side } = DIRECTIONS[road];
+  const emergency = vehicle[EMERGENCY];
+  const length = emergency ? 13 : CAR, breadth = emergency ? 9 : 6;
+  const middleX = x - move[0] * length / 2, middleY = y - move[1] * length / 2;
+  const w = move[0] ? length : breadth, h = move[0] ? breadth : length;
+  ctx.globalAlpha = opacity;
+  ctx.fillStyle = emergency ? (Math.floor(time * 2) % 2 ? "#4da3ff" : "#ff5a4f") : move[0] ? "#f1f4f5" : "#9fb4c2";
+  ctx.fillRect(middleX - w / 2, middleY - h / 2, w, h);
+  if (emergency) {
+    ctx.fillStyle = "#fff";
+    ctx.font = FONT;
+    ctx.textAlign = side[0] > 0 ? "left" : side[0] < 0 ? "right" : "center";
+    ctx.fillText("Emergency", middleX + side[0] * 14, middleY + 5 + side[1] * 18);
+  }
+  ctx.globalAlpha = 1;
+}
+
+/* ---------- Playback ---------- */
+
+function setPlaying(value) {
+  playing = value;
+  lastFrame = null;
+  $("play").textContent = playing ? "Pause" : "Play";
+  cancelAnimationFrame(frameRequest);
+  if (playing) frameRequest = requestAnimationFrame(frame);
+}
+
+function frame(now) {
+  if (!playing) return;
+  // Cap the step so returning to a background tab does not skip ahead.
+  if (lastFrame !== null) time += Math.min(0.1, (now - lastFrame) / 1000) * Number($("speed").value);
+  lastFrame = now;
+  if (time >= run.duration_s) {
+    time = run.duration_s;
+    setPlaying(false);
+  }
+  draw();
+  if (playing) frameRequest = requestAnimationFrame(frame);
+}
+
+$("play").addEventListener("click", () => {
+  if (!playing && time >= run.duration_s) time = 0;
+  setPlaying(!playing);
+});
+$("time").addEventListener("input", () => { time = Number($("time").value); draw(); });
+$("add").addEventListener("click", () => addJunction({
+  distance_m: 300, speed_kmh: 40,
+  west: { volume: 350 }, north: { volume: 200 }, east: { volume: 350 }, south: { volume: 200 },
+}));
+$("remove").addEventListener("click", () => { [...$("junctions").tBodies].at(-1).remove(); updateButtons(); });
+$("form").addEventListener("submit", event => { event.preventDefault(); simulate(); });
+addEventListener("resize", draw);
+
+(async () => {
+  try {
+    const example = await fetchJson("api/example");
+    for (const key of ["duration_s", "cycle_s", "seed"]) $(key).value = example[key];
+    example.junctions.forEach(addJunction);
+    await simulate();
+  } catch (error) {
+    $("error").textContent = error.message;
+  }
+})();
+</script>
+</body>
+</html>

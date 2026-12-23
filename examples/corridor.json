@@ -1,0 +1,31 @@
+{
+  "duration_s": 900,
+  "cycle_s": 90,
+  "seed": 1,
+  "junctions": [
+    {
+      "distance_m": 300,
+      "speed_kmh": 40,
+      "west": { "volume": 480 },
+      "north": { "volume": 160 },
+      "east": { "volume": 320 },
+      "south": { "volume": 120 }
+    },
+    {
+      "distance_m": 450,
+      "speed_kmh": 40,
+      "west": { "volume": 450 },
+      "north": { "volume": 260, "emergency": true },
+      "east": { "volume": 350 },
+      "south": { "volume": 200 }
+    },
+    {
+      "distance_m": 350,
+      "speed_kmh": 35,
+      "west": { "volume": 400 },
+      "north": { "volume": 140 },
+      "east": { "volume": 380 },
+      "south": { "volume": 220 }
+    }
+  ]
+}
